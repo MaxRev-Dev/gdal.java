@@ -1,141 +1,240 @@
-# GDAL for Java with bundled natives
+# GDAL for Java
 
-This project packages the upstream `org.gdal.*` Java bindings and native GDAL
-libraries for Java applications. It consumes native bundles produced by the
-sibling [gdal.netcore](https://github.com/MaxRev-Dev/gdal.netcore) project; it
-does not build GDAL and does not require an installed GDAL at runtime.
-
-**Status:** bootstrap in progress. The coordinates below are usable with the
-local Maven repository produced by the build and with Maven Central after the
-first release is published.
+Use the upstream `org.gdal.*` Java bindings with native GDAL and PROJ libraries
+from the same release. A separate GDAL installation is unnecessary.
 
 ## Install
 
-Use Java 11 or later. Replace the version with a published bundle version.
+Use Java 11 or later. Add `io.github.maxrev-dev:gdal` and one
+`io.github.maxrev-dev:gdal-natives` runtime dependency for each platform
+where you run the application, including developer machines. Use the same
+version for all GDAL dependencies. The examples use
+version `3.13.3.653` from [Maven Central](https://central.sonatype.com/artifact/io.github.maxrev-dev/gdal/3.13.3.653).
 
-Gradle:
+The examples install Linux x86-64 only. Uncomment the second runtime
+dependency to use the same application on both x86-64 and ARM64, for example
+in a multi-architecture Docker image.
+
+**Gradle Kotlin DSL**
 
 ```kotlin
+repositories { mavenCentral() }
+
 dependencies {
-    implementation("io.github.maxrev-dev:gdal-all:3.13.3.653")
+    implementation("io.github.maxrev-dev:gdal:3.13.3.653")
+    runtimeOnly("io.github.maxrev-dev:gdal-natives:3.13.3.653:linux-x86_64")
+    // runtimeOnly("io.github.maxrev-dev:gdal-natives:3.13.3.653:linux-aarch64")
 }
 ```
 
-Maven:
+**Gradle Groovy DSL**
 
-```xml
-<dependency>
-  <groupId>io.github.maxrev-dev</groupId>
-  <artifactId>gdal-all</artifactId>
-  <version>3.13.3.653</version>
-</dependency>
+```groovy
+repositories { mavenCentral() }
+
+dependencies {
+    implementation 'io.github.maxrev-dev:gdal:3.13.3.653'
+    runtimeOnly 'io.github.maxrev-dev:gdal-natives:3.13.3.653:linux-x86_64'
+    // runtimeOnly 'io.github.maxrev-dev:gdal-natives:3.13.3.653:linux-aarch64'
+}
 ```
 
-`gdal-all` brings in all five native classifiers. To reduce downloads, depend
-on `gdal` and the `gdal-natives` classifier for your target platform instead.
+**Maven**
+
+```xml
+<dependencies>
+  <dependency>
+    <groupId>io.github.maxrev-dev</groupId>
+    <artifactId>gdal</artifactId>
+    <version>3.13.3.653</version>
+  </dependency>
+  <dependency>
+    <groupId>io.github.maxrev-dev</groupId>
+    <artifactId>gdal-natives</artifactId>
+    <version>3.13.3.653</version>
+    <classifier>linux-x86_64</classifier>
+    <scope>runtime</scope>
+  </dependency>
+  <!--
+  <dependency>
+    <groupId>io.github.maxrev-dev</groupId>
+    <artifactId>gdal-natives</artifactId>
+    <version>3.13.3.653</version>
+    <classifier>linux-aarch64</classifier>
+    <scope>runtime</scope>
+  </dependency>
+  -->
+</dependencies>
+```
+
+When resolving runtime dependencies, Maven and Gradle download only the
+native classifiers you declare. At startup, the loader selects the classifier
+that matches the running JVM's OS and architecture. If that classifier is
+missing from the runtime classpath, `Gdal.configureAll()` reports which one
+to add.
+
+### Supported platforms
+
+| Classifier | OS | JVM architecture | Approx. JAR size |
+| --- | --- | --- | --- |
+| `linux-x86_64` | Linux, glibc 2.35+ | x86-64 | 60 MB |
+| `linux-aarch64` | Linux, glibc 2.35+ | ARM64 | 56 MB |
+| `osx-x86_64` | macOS 15+ | x86-64 (Intel) | 51 MB |
+| `osx-aarch64` | macOS 15+ | ARM64 (Apple silicon) | 46 MB |
+| `windows-x86_64` | Windows | x86-64 | 47 MB |
+
+Linux bundles require glibc. Ubuntu 22.04 and Debian 12 meet the requirement.
+Alpine and other musl-based distributions are unsupported. For both macOS
+classifiers in `3.13.3.653`, the bundled GDAL and PROJ libraries target
+macOS 11.0, and the Java JNI library requires macOS 15.0 or later.
+
+Driver availability depends on the platform. See the
+[gdal.netcore driver lists for this bundle](https://github.com/MaxRev-Dev/gdal.netcore/blob/native-v3.13.3.653/tests/gdal-formats/supported_drivers.md).
+
+### All platforms
+
+For all five platforms, replace the dependencies above with
+`io.github.maxrev-dev:gdal-all:3.13.3.653`. Its Maven POM pulls in the
+Java bindings and all five native JARs, about 260 MB of downloads.
+
+In either Gradle DSL, use `implementation("io.github.maxrev-dev:gdal-all:3.13.3.653")`.
+In Maven, use the same `groupId` and `version` as above and set the
+`artifactId` to `gdal-all` in a single dependency.
+
+### Package equivalents for gdal.netcore users
+
+| gdal.netcore NuGet package | Java artifact under `io.github.maxrev-dev` |
+| --- | --- |
+| `MaxRev.Gdal.Core` | `gdal` |
+| Per-RID runtime packages, such as `MaxRev.Gdal.LinuxRuntime.Minimal.arm64` | `gdal-natives` with the matching classifier, such as `linux-aarch64` |
+| `MaxRev.Gdal.Universal` | `gdal-all` |
+
+## Quick start
+
+Call `Gdal.configureAll()` during application startup. It loads the native
+libraries, configures the data paths, and registers the available GDAL and OGR
+drivers. Then use the upstream `org.gdal.*` classes.
+
+### Inspect a raster
+
+Save as `RasterInfo.java` and pass a raster file path as the first argument.
 
 ```java
 import io.github.maxrevdev.gdal.Gdal;
+import org.gdal.gdal.Dataset;
 import org.gdal.gdal.gdal;
 
-Gdal.configureAll();
-System.out.println(gdal.VersionInfo("RELEASE_NAME"));
+public class RasterInfo {
+    public static void main(String[] args) {
+        Gdal.configureAll();
+        Dataset raster = gdal.Open(args[0]);
+        if (raster == null) {
+            throw new IllegalArgumentException("Cannot open raster: " + args[0]);
+        }
+        try {
+            System.out.printf("Size %d x %d pixels, band count %d%n",
+                raster.GetRasterXSize(), raster.GetRasterYSize(), raster.GetRasterCount());
+        } finally {
+            raster.delete();
+        }
+    }
+}
 ```
 
-Call `Gdal.configureAll()` before using GDAL. It loads native libraries once,
-configures the bundled GDAL and PROJ data, and registers drivers. The native
-files are verified and extracted to `~/.cache/gdal-java/<version>/<classifier>`
-(or the Java temporary directory if the home cache cannot be created). To use
-an existing directory containing `lib/` and `share/` instead, set
-`-Dgdal.native.path=/absolute/path/to/directory`.
-The upstream `org.gdal.*` entry points also load the natives and configure the
-data paths automatically; call `Gdal.configureAll()` to register all drivers.
+### Transform coordinates
 
-## Platforms and versions
+Save as `Reproject.java`. This converts a WGS 84 longitude and latitude to
+Web Mercator coordinates in metres. The axis mapping sets the input order to
+longitude, then latitude.
 
-| OS | Architecture | Classifier |
-| --- | --- | --- |
-| Linux (glibc 2.35+) | x86-64 | `linux-x86_64` |
-| Linux (glibc 2.35+) | ARM64 | `linux-aarch64` |
-| macOS | x86-64 | `osx-x86_64` |
-| macOS | ARM64 | `osx-aarch64` |
-| Windows | x86-64 | `windows-x86_64` |
+```java
+import io.github.maxrevdev.gdal.Gdal;
+import org.gdal.osr.CoordinateTransformation;
+import org.gdal.osr.SpatialReference;
+import org.gdal.osr.osrConstants;
 
-Linux musl distributions, including Alpine, are not supported. The artifact
-version is the native bundle version, `GDAL_VERSION.N`, for example
-`3.13.3.653`; `-SNAPSHOT` may be appended for non-release builds. GDAL source
-and headers must match the version recorded in the bundle manifest.
+public class Reproject {
+    public static void main(String[] args) {
+        Gdal.configureAll();
+        SpatialReference source = new SpatialReference();
+        SpatialReference target = new SpatialReference();
+        try {
+            if (source.ImportFromEPSG(4326) != 0 || target.ImportFromEPSG(3857) != 0) {
+                throw new IllegalStateException("Cannot load coordinate reference systems");
+            }
+            source.SetAxisMappingStrategy(osrConstants.OAMS_TRADITIONAL_GIS_ORDER);
 
-## Build locally
-
-Prerequisites: Java 11+, Python 3.9+, CMake, a C/C++ toolchain, and exactly
-SWIG 4.4.1. The Gradle wrapper downloads Gradle 8.14.3 and verifies its checksum.
-On Unix, `SWIG_INSTALL_PREFIX=/your/prefix ci/install-swig-unix.sh` builds the
-pinned SWIG release; put `/your/prefix/bin` on `PATH`.
-`shared/gdal-source.lock` pins the upstream GDAL source archive checksum;
-updating GDAL requires adding the new version and verified checksum there.
-
-First acquire the platform bundle from a local directory or archive, or from a
-public gdal.netcore release:
-
-```sh
-python3 scripts/bundle.py --local /path/to/bundle-or-tar.gz --rid osx-arm64 --output build/bundle
-python3 scripts/bundle.py --release 3.13.3.653 --rid osx-arm64 --output build/bundle
+            CoordinateTransformation transform =
+                CoordinateTransformation.CreateCoordinateTransformation(source, target);
+            if (transform == null) {
+                throw new IllegalStateException("Cannot create coordinate transformation");
+            }
+            try {
+                double[] point = transform.TransformPoint(-0.1276, 51.5072);
+                System.out.printf("x = %.2f m, y = %.2f m%n", point[0], point[1]);
+            } finally {
+                transform.delete();
+            }
+        } finally {
+            target.delete();
+            source.delete();
+        }
+    }
+}
 ```
 
-Use the RID for your machine (`linux-x64`, `linux-arm64`, `osx-x64`,
-`osx-arm64`, or `win-x64`). The release form downloads the asset over HTTPS
-without authentication.
+## How native loading works
 
-Generate bindings from the GDAL tag in the manifest, build JNI against the
-bundle, stage the resources, and test (example for macOS ARM64):
+The loader reads the bundle version from `gdal` and looks up resources for the
+JVM's platform using `os.name` and `os.arch`. It checks the SHA-256 digest of
+each indexed file before reusing a cached bundle. If a file is missing or
+its checksum differs, the loader extracts into a temporary sibling
+directory, verifies the files, and moves the verified directory into place.
+A file lock per version and classifier coordinates extraction across
+processes that share a cache.
 
-```sh
-python3 scripts/build.py --bundle build/bundle --build build/native
-python3 scripts/package.py --bundle build/bundle --jni build/native/cmake/libgdalalljni.dylib --output build/native/resources
-./gradlew :gdal:test :gdal-natives:nativeJar -PbundleVersion=3.13.3.653 -Pclassifier=osx-aarch64
-```
+`Gdal.configureAll()` is synchronized. After a successful call, later calls
+return immediately. The bindings' JNI initializer can also load the native
+libraries and set the data paths. Call `Gdal.configureAll()` to register the
+drivers and get loader errors directly.
 
-On Linux the JNI filename is `libgdalalljni.so`; on Windows it is
-`gdalalljni.dll`, typically under `build/native/cmake/Release`. Build each
-classifier on its native platform. On Windows also pass
-`--bootstrap build/native/cmake/Release/gdalbootstrap.dll` to `package.py`.
-`scripts/ci-fetch.py` and `scripts/ci-build.py` automate these steps with
-`BUNDLE_RID` set and `BUNDLE_VERSION` set to the value in
-`gdal-native.version`. The build publishes to the local `build/repo` Maven
-repository. All five classifier jars must be assembled there before testing
-`gdal-all` as a consumer.
+| JVM system property | How the loader uses it |
+| --- | --- |
+| `os.name`, `os.arch` | Select a classifier. On Windows, `os.name` also enables the DLL loading step. |
+| `user.home` | Preferred cache at `<user.home>/.cache/gdal-java/<version>/<classifier>`. |
+| `java.io.tmpdir`, `user.name` | If the home cache base is unavailable or unwritable, uses `<java.io.tmpdir>/gdal-java-<user>/<version>/<classifier>`. The loader sanitizes `user.name` for the directory name, checks the temporary cache's owner, and requires permissions `0700` on POSIX filesystems. |
+| `gdal.native.path` | An existing native runtime directory. For example, `-Dgdal.native.path=/opt/gdal-java` loads from that directory and skips classpath selection, extraction, and checksum verification. |
 
-CI reads the bundle version from `gdal-native.version` and downloads the five
-assets from the matching public `native-v<version>` release without a token.
-Each archive is checked against `gdal-native.sha256` before extraction. To
-update, change the one-line version file, run `python3 scripts/update_bundle_lock.py`
-to import the release's `SHA256SUMS`, and review and commit both files. Until
-the matching assets and reviewed pins exist, native build jobs cannot complete.
+For `gdal.native.path`, use a directory with the matching Java JNI library
+and its dependencies under `lib/`, including `gdalbootstrap.dll` on Windows.
+Keep `share/gdal/` and `share/proj/` next to `lib/`. You can use the
+corresponding classifier's extracted contents as that directory.
 
-## Publishing to Maven Central
+The loader reads no environment variables. It sets GDAL's `GDAL_DATA` and
+`PROJ_DATA` configuration options to the selected directory's `share/gdal`
+and `share/proj` paths and sets the OSR PROJ search path to `share/proj`.
+You can leave the `GDAL_DATA`, `PROJ_DATA`, and legacy `PROJ_LIB`
+environment variables unset.
 
-The manual **Publish to Maven Central** workflow runs only on `main` and accepts
-a successful main-branch `Build and test` workflow run ID for the exact
-checked-out commit. It downloads that
-run's Maven repository, repeats the published-artifact consumer test on all
-five platforms, then validates and signs the artifacts in the `release`
-environment. Its `dry_run` input defaults to true: this creates and validates
-the signed Central Portal bundle without uploading. With `dry_run` disabled,
-the default `USER_MANAGED` mode uploads to the Central Portal API and stops
-when the deployment is validated, printing its deployment ID. To publish that
-deployment, rerun the workflow on `main` with the `deployment_id` input set and
-`dry_run` disabled; that path skips the build and upload. Alternatively, choose
-`AUTOMATIC` for an upload that publishes after validation.
+## Versioning
 
-Configure `SIGNING_KEY` and `SIGNING_PASSWORD` for the `release` environment,
-and make the signing public key available to Maven Central. The upload step
-uses `MAVEN_CENTRAL_USERNAME` and `MAVEN_CENTRAL_PASSWORD` user-token secrets;
-dry runs need only the signing secrets. The signing key is supplied to Gradle
-in memory, and signature verification uses a temporary memory-backed keyring.
-Use a successful push or manually dispatched CI run, not a pull-request merge
-ref; both the run and release workflow must use the same commit.
+The Maven artifact version is `GDAL_VERSION.N`, the version of the
+gdal.netcore native bundle. In `3.13.3.653`, `3.13.3` is the upstream
+GDAL version and `653` is the bundle build number. The matching archives are
+published under the `native-v<version>` tag, for example
+[`native-v3.13.3.653`](https://github.com/MaxRev-Dev/gdal.netcore/releases/tag/native-v3.13.3.653).
 
-CI currently builds Linux JNI on Ubuntu 22.04 for the glibc 2.35 floor. Before
-the April 2027 retirement of the 22.04 runner image, move those builds into an
-Ubuntu 22.04 container on supported 24.04 runners while retaining that floor.
+## Troubleshooting
+
+| Error or symptom | What to check |
+| --- | --- |
+| `Unsupported GDAL platform` | Check the OS and architecture reported by the running JVM against the table above. |
+| `Missing classpath resource ...; add the matching gdal-natives classifier` | Add the classifier named in the error to the runtime classpath and use the same version as `gdal`. An Intel JVM running under Rosetta selects `osx-x86_64`. |
+| `Cannot load GDAL JNI from ...` | Read the cause for the OS loader error. On Linux, use a base image or OS with glibc 2.35 or newer. On macOS, check the minimum version above. With `gdal.native.path`, check the JNI library and its dependencies in `lib/`. |
+| `Unable to prepare GDAL natives` with a permissions error | Make the home cache writable, including any existing version directory and lock file. If the loader falls back to `java.io.tmpdir`, the Java user must be able to create files there and own the `gdal-java-<user>` directory. On POSIX filesystems that directory must have mode `0700`. |
+| Works in the IDE, fails in a shaded or fat JAR | Keep the `META-INF/gdal-java/` resources at their original classpath locations, including `version.properties` from `gdal` and the full version and classifier directory from each native JAR. Preserve the files for checksum verification and keep the original `org.gdal.*` and `io.github.maxrevdev.gdal` package names for JNI symbol lookup. |
+
+## Maintainers
+
+- [Build from source](docs/building.md)
+- [Release to Maven Central](docs/releasing.md)

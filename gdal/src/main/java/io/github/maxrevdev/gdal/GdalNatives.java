@@ -35,14 +35,16 @@ public final class GdalNatives {
 
     public static synchronized void load() {
         if (loadedRoot != null) return;
-        String classifier = "native path";
+        String errorContext = "";
         try {
             String override = System.getProperty("gdal.native.path");
             Path root;
             if (override != null && !override.isEmpty()) {
+                errorContext = " for native path";
                 root = Paths.get(override).toAbsolutePath();
             } else {
-                classifier = classifier(System.getProperty("os.name"), System.getProperty("os.arch"));
+                String classifier = classifier(System.getProperty("os.name"), System.getProperty("os.arch"));
+                errorContext = " for " + classifier;
                 Properties properties = new Properties();
                 try (InputStream input = resource("META-INF/gdal-java/version.properties")) {
                     properties.load(input);
@@ -100,7 +102,7 @@ public final class GdalNatives {
             }
             loadedRoot = root;
         } catch (IOException | RuntimeException e) {
-            UnsatisfiedLinkError error = new UnsatisfiedLinkError("Unable to prepare GDAL natives for " + classifier + ": " + e.getMessage());
+            UnsatisfiedLinkError error = new UnsatisfiedLinkError("Unable to prepare GDAL natives" + errorContext + ": " + e.getMessage());
             error.initCause(e);
             throw error;
         }
