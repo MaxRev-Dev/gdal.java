@@ -1,0 +1,17 @@
+name: Release skeleton (disabled)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  central-portal:
+    if: ${{ github.event_name == 'disabled' }}
+    runs-on: ubuntu-22.04
+    env:
+      MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+      MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+      SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+      SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+    steps:
+      - name: Placeholder
+        run: echo 'Central Portal publishing and signing are not implemented.'
