@@ -9,6 +9,7 @@ def validate_ci_run(run, repository, commit):
         (run.get("repository", {}).get("full_name", "").lower() == repository.lower(), "repository"),
         (run.get("head_repository", {}).get("full_name", "").lower() == repository.lower(), "head repository"),
         (run.get("head_sha") == commit, "commit"),
+        (run.get("head_branch") == "main", "branch"),
         (run.get("path") == ".github/workflows/ci.yml", "workflow"),
         (run.get("event") in ("push", "workflow_dispatch"), "event"),
         (run.get("status") == "completed" and run.get("conclusion") == "success", "result"),

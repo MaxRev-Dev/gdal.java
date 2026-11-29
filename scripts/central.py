@@ -12,6 +12,8 @@ import tempfile
 import time
 import urllib.parse
 import urllib.request
+import urllib.error
+import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -133,50 +135,126 @@ def verify_signatures(repo, version, signing_key, temporary_root="/dev/shm", req
             subprocess.run(["gpgconf", "--homedir", temporary, "--kill", "all"], capture_output=True)
 
 
-def upload(bundle, version):
-    validate_bundle(bundle, version)
+def portal_credentials():
     user, password = os.environ.get("MAVEN_CENTRAL_USERNAME"), os.environ.get("MAVEN_CENTRAL_PASSWORD")
     if not user or not password:
         raise ValueError("Maven Central user token is missing")
     token = base64.b64encode((user + ":" + password).encode()).decode("ascii")
-    query = urllib.parse.urlencode({"name": "gdal-java-" + version, "publishingType": "AUTOMATIC"})
+    return token, (token, user, password)
+
+
+def redact(value, secrets):
+    for secret in sorted(secrets, key=len, reverse=True):
+        if secret:
+            value = value.replace(secret, "[redacted]")
+    return value
+
+
+def validate_deployment_id(deployment):
+    try:
+        if str(uuid.UUID(deployment)) != deployment.lower():
+            raise ValueError("noncanonical UUID")
+    except (ValueError, AttributeError):
+        raise ValueError("Invalid Central Portal deployment ID") from None
+    return deployment
+
+
+def wait_for_deployment(deployment, token, secrets, stop_at_validated):
+    deadline = time.monotonic() + 1800
+    retry_delay = 2
+    while time.monotonic() < deadline:
+        url = PORTAL + "/status?" + urllib.parse.urlencode({"id": deployment})
+        request = urllib.request.Request(url, data=b"", headers={"Authorization": "Bearer " + token}, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                status = json.load(response)
+        except urllib.error.HTTPError as error:
+            if error.code != 429 and not 500 <= error.code < 600:
+                body = redact(error.read(1024 * 1024).decode("utf-8", errors="replace"), secrets)[:10000]
+                raise RuntimeError(f"Central Portal status failed for {deployment} (HTTP {error.code}): {body}") from None
+            print(f"Central Portal status HTTP {error.code}; retrying", flush=True)
+            time.sleep(retry_delay)
+            retry_delay = min(retry_delay * 2, 60)
+            continue
+        except (urllib.error.URLError, TimeoutError, OSError):
+            print("Central Portal status connection failed; retrying", flush=True)
+            time.sleep(retry_delay)
+            retry_delay = min(retry_delay * 2, 60)
+            continue
+        retry_delay = 2
+        state = status.get("deploymentState")
+        safe_state = redact(str(state), secrets)
+        print("Central Portal state:", safe_state, flush=True)
+        if state == "PUBLISHED":
+            return
+        if state == "VALIDATED" and stop_at_validated:
+            print("Validated deployment awaiting manual publication:", deployment, flush=True)
+            return
+        if state == "FAILED":
+            raise RuntimeError("Central Portal rejected deployment " + deployment + ": " + redact(str(status.get("errors")), secrets))
+        if state not in ("PENDING", "VALIDATING", "VALIDATED", "PUBLISHING"):
+            raise RuntimeError("Unexpected Central Portal state for " + deployment + ": " + safe_state)
+        time.sleep(15)
+    raise TimeoutError("Central Portal status timed out; inspect deployment " + deployment + " before retrying")
+
+
+def upload(bundle, version, publishing_type="USER_MANAGED"):
+    validate_bundle(bundle, version)
+    if publishing_type not in ("USER_MANAGED", "AUTOMATIC"):
+        raise ValueError("Invalid Central Portal publishing type")
+    token, secrets = portal_credentials()
+    query = urllib.parse.urlencode({"name": "gdal-java-" + version, "publishingType": publishing_type})
     # Supplying the authorization header through stdin avoids exposing it in argv.
     result = subprocess.run(["curl", "--fail-with-body", "--silent", "--show-error", "--config", "-",
                              "--form", "bundle=@" + str(Path(bundle).resolve()), "--url", PORTAL + "/upload?" + query],
                             input='header = "Authorization: Bearer ' + token + '"\n',
                             text=True, capture_output=True)
     if result.returncode:
-        raise RuntimeError("Central Portal upload did not return a deployment ID; check the Portal before retrying: " + result.stderr.strip())
+        detail = redact((result.stdout + "\n" + result.stderr).strip(), secrets)[:10000]
+        raise RuntimeError("Central Portal upload did not return a deployment ID; check the Portal before retrying: " + detail)
     deployment = result.stdout.strip()
-    if not re.fullmatch(r"[0-9a-fA-F-]{36}", deployment):
-        raise RuntimeError("Unexpected Central Portal deployment ID")
+    try:
+        validate_deployment_id(deployment)
+    except ValueError:
+        raise RuntimeError("Unexpected Central Portal deployment ID; inspect the Portal before retrying") from None
     print("Central Portal deployment:", deployment, flush=True)
-    deadline = time.monotonic() + 1800
-    while time.monotonic() < deadline:
-        url = PORTAL + "/status?" + urllib.parse.urlencode({"id": deployment})
-        request = urllib.request.Request(url, data=b"", headers={"Authorization": "Bearer " + token}, method="POST")
-        with urllib.request.urlopen(request, timeout=60) as response:
-            status = json.load(response)
-        state = status.get("deploymentState")
-        print("Central Portal state:", state, flush=True)
-        if state == "PUBLISHED":
-            return
-        if state == "FAILED":
-            raise RuntimeError("Central Portal rejected deployment " + deployment + ": " + str(status.get("errors")))
-        if state not in ("PENDING", "VALIDATING", "VALIDATED", "PUBLISHING"):
-            raise RuntimeError("Unexpected Central Portal state for " + deployment + ": " + str(state))
-        time.sleep(15)
-    raise TimeoutError("Central Portal status timed out; inspect deployment " + deployment + " before retrying")
+    wait_for_deployment(deployment, token, secrets, stop_at_validated=publishing_type == "USER_MANAGED")
+
+
+def publish_deployment(deployment):
+    validate_deployment_id(deployment)
+    token, secrets = portal_credentials()
+    request = urllib.request.Request(PORTAL + "/deployment/" + deployment, data=b"",
+                                     headers={"Authorization": "Bearer " + token}, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=60):
+            pass
+    except urllib.error.HTTPError as error:
+        body = redact(error.read(1024 * 1024).decode("utf-8", errors="replace"), secrets)[:10000]
+        raise RuntimeError(f"Central Portal publish failed for {deployment} (HTTP {error.code}): {body}") from None
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise RuntimeError("Central Portal publish request failed; inspect deployment " + deployment + " before retrying") from None
+    print("Central Portal publish requested:", deployment, flush=True)
+    wait_for_deployment(deployment, token, secrets, stop_at_validated=False)
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("validate", "verify-signatures", "bundle", "upload"))
+    parser.add_argument("command", choices=("validate", "verify-signatures", "bundle", "upload", "publish-deployment"))
     parser.add_argument("--repo", type=Path, default=Path("build/repo"))
-    parser.add_argument("--version", required=True)
+    parser.add_argument("--version")
     parser.add_argument("--bundle", type=Path, default=Path("build/central-bundle.zip"))
     parser.add_argument("--signed", action="store_true")
+    parser.add_argument("--publishing-type", choices=("USER_MANAGED", "AUTOMATIC"), default="USER_MANAGED")
+    parser.add_argument("--deployment-id")
     args = parser.parse_args()
+    if args.command == "publish-deployment":
+        if not args.deployment_id:
+            parser.error("publish-deployment requires --deployment-id")
+        publish_deployment(args.deployment_id)
+        return
+    if not args.version:
+        parser.error(args.command + " requires --version")
     if args.command == "validate":
         print("Validated", len(validate_repository(args.repo, args.version, args.signed)), "publication artifacts")
     elif args.command == "verify-signatures":
@@ -186,7 +264,7 @@ def main():
         create_bundle(args.repo, args.version, args.bundle)
         print("Created", args.bundle)
     else:
-        upload(args.bundle, args.version)
+        upload(args.bundle, args.version, args.publishing_type)
 
 
 if __name__ == "__main__":

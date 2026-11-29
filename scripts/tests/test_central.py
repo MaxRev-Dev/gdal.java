@@ -1,11 +1,13 @@
 import hashlib
 import http.server
+import io
 import json
 from pathlib import Path
 import tempfile
 import threading
 import unittest
 from unittest.mock import patch
+import urllib.error
 import zipfile
 
 from scripts.central import create_bundle, expected_artifacts, validate_bundle, validate_repository
@@ -14,15 +16,24 @@ from scripts.verify_ci_run import validate_ci_run
 
 
 class CentralBundleTest(unittest.TestCase):
+    def test_transient_status_connection_failures_are_retried(self):
+        responses = [urllib.error.URLError("temporary outage"),
+                     io.BytesIO(b'{"deploymentState":"VALIDATED"}')]
+        with patch.object(central.urllib.request, "urlopen", side_effect=responses), \
+                patch.object(central.time, "sleep") as sleep:
+            central.wait_for_deployment("11111111-1111-1111-1111-111111111111", "test-token", (), True)
+        sleep.assert_called_once_with(2)
+
     def test_release_accepts_only_successful_same_commit_ci_runs(self):
         run = {"repository": {"full_name": "MaxRev-Dev/gdal.java"},
                "head_repository": {"full_name": "MaxRev-Dev/gdal.java"},
-               "head_sha": "abc123", "path": ".github/workflows/ci.yml",
+               "head_sha": "abc123", "head_branch": "main", "path": ".github/workflows/ci.yml",
                "event": "push", "status": "completed", "conclusion": "success"}
         validate_ci_run(run, "MaxRev-Dev/gdal.java", "abc123")
+        validate_ci_run(dict(run, event="workflow_dispatch"), "MaxRev-Dev/gdal.java", "abc123")
         for field, value in (("head_sha", "other"), ("path", ".github/workflows/release.yml"),
                              ("event", "pull_request"), ("status", "in_progress"), ("conclusion", "failure"),
-                             ("head_repository", {"full_name": "attacker/fork"})):
+                             ("head_repository", {"full_name": "attacker/fork"}), ("head_branch", "feature")):
             bad = dict(run, **{field: value})
             with self.assertRaises(ValueError, msg=field):
                 validate_ci_run(bad, "MaxRev-Dev/gdal.java", "abc123")
@@ -54,17 +65,29 @@ class CentralBundleTest(unittest.TestCase):
             create_bundle(root, version, archive)
             validate_bundle(archive, version)
             requests = []
+            state = {"status_calls": 0, "fail_upload": False}
 
             class Handler(http.server.BaseHTTPRequestHandler):
                 def do_POST(self):
                     requests.append((self.path, self.headers.get("Authorization"), self.headers.get("Content-Type")))
                     self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                    if self.path.startswith("/upload?") and state["fail_upload"]:
+                        self.send_response(400)
+                        self.end_headers()
+                        self.wfile.write(b"quota exceeded test_secret_pass dGVzdF91c2VyOnRlc3Rfc2VjcmV0X3Bhc3M=")
+                        return
+                    if self.path.startswith("/status?"):
+                        state["status_calls"] += 1
+                        if state["status_calls"] == 1:
+                            self.send_response(503)
+                            self.end_headers()
+                            return
                     self.send_response(201 if self.path.startswith("/upload?") else 200)
                     self.end_headers()
                     if self.path.startswith("/upload?"):
                         self.wfile.write(b"11111111-1111-1111-1111-111111111111")
-                    else:
-                        self.wfile.write(json.dumps({"deploymentState": "PUBLISHED"}).encode())
+                    elif self.path.startswith("/status?"):
+                        self.wfile.write(json.dumps({"deploymentState": "VALIDATED" if state["status_calls"] == 2 else "PUBLISHED"}).encode())
 
                 def log_message(self, *args):
                     pass
@@ -74,13 +97,23 @@ class CentralBundleTest(unittest.TestCase):
             thread.start()
             try:
                 with patch.object(central, "PORTAL", f"http://127.0.0.1:{server.server_port}"), \
-                        patch.dict("os.environ", {"MAVEN_CENTRAL_USERNAME": "user", "MAVEN_CENTRAL_PASSWORD": "pass"}):
+                        patch.dict("os.environ", {"MAVEN_CENTRAL_USERNAME": "test_user", "MAVEN_CENTRAL_PASSWORD": "test_secret_pass"}), \
+                        patch.object(central.time, "sleep"):
                     central.upload(archive, version)
-                self.assertEqual(2, len(requests))
-                self.assertIn("publishingType=AUTOMATIC", requests[0][0])
-                self.assertEqual("Bearer dXNlcjpwYXNz", requests[0][1])
-                self.assertTrue(requests[0][2].startswith("multipart/form-data;"))
-                self.assertEqual("Bearer dXNlcjpwYXNz", requests[1][1])
+                    self.assertEqual(3, len(requests))
+                    self.assertIn("publishingType=USER_MANAGED", requests[0][0])
+                    self.assertEqual("Bearer dGVzdF91c2VyOnRlc3Rfc2VjcmV0X3Bhc3M=", requests[0][1])
+                    self.assertTrue(requests[0][2].startswith("multipart/form-data;"))
+                    central.publish_deployment("11111111-1111-1111-1111-111111111111")
+                    self.assertTrue(requests[3][0].startswith("/deployment/11111111-"))
+                    with self.assertRaises(ValueError):
+                        central.publish_deployment("../bad")
+                    state["fail_upload"] = True
+                    with self.assertRaisesRegex(RuntimeError, "quota exceeded") as caught:
+                        central.upload(archive, version, "AUTOMATIC")
+                    self.assertIn("publishingType=AUTOMATIC", requests[-1][0])
+                    self.assertNotIn("test_secret_pass", str(caught.exception))
+                    self.assertNotIn("dGVzdF91c2VyOnRlc3Rfc2VjcmV0X3Bhc3M=", str(caught.exception))
             finally:
                 server.shutdown()
                 thread.join()

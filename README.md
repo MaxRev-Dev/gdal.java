@@ -115,14 +115,18 @@ the matching assets and reviewed pins exist, native build jobs cannot complete.
 
 ## Publishing to Maven Central
 
-The manual **Publish to Maven Central** workflow accepts a successful `Build
-and test` workflow run ID for the exact checked-out commit. It downloads that
+The manual **Publish to Maven Central** workflow runs only on `main` and accepts
+a successful main-branch `Build and test` workflow run ID for the exact
+checked-out commit. It downloads that
 run's Maven repository, repeats the published-artifact consumer test on all
 five platforms, then validates and signs the artifacts in the `release`
 environment. Its `dry_run` input defaults to true: this creates and validates
 the signed Central Portal bundle without uploading. With `dry_run` disabled,
-the workflow uploads the bundle to the Central Portal API for automatic
-publication and waits for the deployment result.
+the default `USER_MANAGED` mode uploads to the Central Portal API and stops
+when the deployment is validated, printing its deployment ID. To publish that
+deployment, rerun the workflow on `main` with the `deployment_id` input set and
+`dry_run` disabled; that path skips the build and upload. Alternatively, choose
+`AUTOMATIC` for an upload that publishes after validation.
 
 Configure `SIGNING_KEY` and `SIGNING_PASSWORD` for the `release` environment,
 and make the signing public key available to Maven Central. The upload step

@@ -1,4 +1,5 @@
 plugins { `java-library`; `maven-publish` }
+tasks.withType<GenerateModuleMetadata>().configureEach { enabled = false }
 
 java {
     sourceCompatibility = JavaVersion.VERSION_11
