@@ -80,24 +80,57 @@ jobs:
           $directory | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Build and test
         run: python scripts/ci-build.py
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - name: Upload native classifier
+        id: native_artifact
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: matrix.java == '17'
         with:
           name: native-${{ matrix.rid }}
           path: build/native-jar/*.jar
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - name: Retry native classifier upload
+        if: ${{ matrix.java == '17' && steps.native_artifact.outcome == 'failure' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-${{ matrix.rid }}
+          path: build/native-jar/*.jar
+          if-no-files-found: error
+          overwrite: true
+      - name: Upload base Maven repository
+        id: base_artifact
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: matrix.rid == 'linux-x64' && matrix.java == '17'
         with:
           name: base-maven-repo
           path: build/repo
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - name: Retry base Maven repository upload
+        if: ${{ matrix.rid == 'linux-x64' && matrix.java == '17' && steps.base_artifact.outcome == 'failure' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: base-maven-repo
+          path: build/repo
+          if-no-files-found: error
+          overwrite: true
+      - name: Upload test report
+        id: test_artifact
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: test-results-${{ matrix.rid }}-jdk${{ matrix.java }}
           path: gdal/build/reports/tests
           if-no-files-found: ignore
+      - name: Retry test report upload
+        if: ${{ always() && steps.test_artifact.outcome == 'failure' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: test-results-${{ matrix.rid }}-jdk${{ matrix.java }}
+          path: gdal/build/reports/tests
+          if-no-files-found: ignore
+          overwrite: true
 
   assemble:
     needs: native
@@ -126,10 +159,22 @@ jobs:
         run: |
           test "$(find build/native-jars -name '*.jar' | wc -l)" -eq 5
           ./gradlew :gdal-natives:publish -PbundleVersion="$BUNDLE_VERSION" -PnativeJarDir=build/native-jars --no-daemon
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - name: Upload assembled Maven repository
+        id: maven_artifact
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: maven-repository
           path: build/repo
+          if-no-files-found: error
+      - name: Retry assembled Maven repository upload
+        if: ${{ steps.maven_artifact.outcome == 'failure' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: maven-repository
+          path: build/repo
+          if-no-files-found: error
+          overwrite: true
 
   consumer:
     needs: assemble

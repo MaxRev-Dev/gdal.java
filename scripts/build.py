@@ -19,6 +19,12 @@ def run(*command, **kwargs):
     subprocess.run(list(map(str, command)), check=True, **kwargs)
 
 
+def cmake_paths(bundle, generated, library):
+    return ["-DGDAL_BUNDLE:PATH=" + bundle.as_posix(),
+            "-DGDAL_GENERATED:PATH=" + generated.as_posix(),
+            "-DGDAL_LIBRARY:FILEPATH=" + library.as_posix()]
+
+
 def locked_source_digest(version, lock_file):
     lock = dict(line.split() for line in Path(lock_file).read_text().splitlines() if line.strip())
     if version not in lock:
@@ -91,8 +97,7 @@ def main():
     cmake_build = build / "cmake"
     library = bundle / "lib" / manifest["linkNames"]["gdal"]
     run("cmake", "-S", Path(__file__).resolve().parent.parent / "native", "-B", cmake_build,
-        "-DGDAL_BUNDLE=" + str(bundle), "-DGDAL_GENERATED=" + str(generated),
-        "-DGDAL_LIBRARY=" + str(library), "-DCMAKE_BUILD_TYPE=Release")
+        *cmake_paths(bundle, generated, library), "-DCMAKE_BUILD_TYPE=Release")
     run("cmake", "--build", cmake_build, "--config", "Release", "--parallel")
 
 

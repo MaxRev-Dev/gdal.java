@@ -6,7 +6,7 @@ import threading
 import tarfile
 import unittest
 from unittest.mock import patch
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from scripts.bundle import validate_bundle, release_url
 import scripts.bundle as bundle
@@ -14,11 +14,23 @@ from scripts.bundle_pins import parse_sha256sums, verify_archive
 from scripts.update_bundle_lock import write_release_pins
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from build import verify_source_archive
+from build import cmake_paths, verify_source_archive
 from version import read_version
 
 
 class BundleTest(unittest.TestCase):
+    def test_cmake_definitions_use_forward_slashes_for_windows_paths(self):
+        bundle = PureWindowsPath(r"D:\a\gdal.java\build\bundle")
+        generated = PureWindowsPath(r"D:\a\gdal.java\build\native\generated")
+        library = bundle / "lib" / "gdal.lib"
+        self.assertEqual([
+            "-DGDAL_BUNDLE:PATH=D:/a/gdal.java/build/bundle",
+            "-DGDAL_GENERATED:PATH=D:/a/gdal.java/build/native/generated",
+            "-DGDAL_LIBRARY:FILEPATH=D:/a/gdal.java/build/bundle/lib/gdal.lib",
+        ], cmake_paths(bundle, generated, library))
+        spaced = PureWindowsPath(r"D:\build folder\bundle")
+        self.assertEqual("-DGDAL_BUNDLE:PATH=D:/build folder/bundle", cmake_paths(spaced, generated, library)[0])
+
     def test_release_pin_update_requires_all_five_valid_hashes(self):
         version = "3.13.3.637"
         lines = "\n".join("a" * 64 + "  gdal-native-" + version + "-" + rid + ".tar.gz" for rid in bundle.RIDS)
