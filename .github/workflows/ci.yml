@@ -70,8 +70,9 @@ jobs:
           $unixVersion = ((Get-Content shared/swig.lock).Trim() -split '\s+')[0]
           if ($locked.Count -ne 2 -or $locked[0] -ne $unixVersion) { throw 'Invalid SWIG lock' }
           $archive = Join-Path $env:RUNNER_TEMP 'swigwin.zip'
-          Invoke-WebRequest -Uri "https://downloads.sourceforge.net/project/swig/swigwin/swigwin-$($locked[0])/swigwin-$($locked[0]).zip" -OutFile $archive
-          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $locked[1]) { throw 'SWIG checksum mismatch' }
+          Invoke-WebRequest -UserAgent 'curl/8.7.1' -Uri "https://downloads.sourceforge.net/project/swig/swigwin/swigwin-$($locked[0])/swigwin-$($locked[0]).zip" -OutFile $archive
+          $actualHash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $locked[1]) { throw "SWIG checksum mismatch: expected $($locked[1]), got $actualHash" }
           Expand-Archive $archive -DestinationPath $env:RUNNER_TEMP
           $directory = Join-Path $env:RUNNER_TEMP "swigwin-$($locked[0])"
           $version = (& (Join-Path $directory 'swig.exe') -version | Out-String)
