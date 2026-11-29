@@ -17,7 +17,7 @@ Gradle:
 
 ```kotlin
 dependencies {
-    implementation("io.github.maxrev-dev:gdal-all:3.13.3.637")
+    implementation("io.github.maxrev-dev:gdal-all:3.13.3.653")
 }
 ```
 
@@ -27,7 +27,7 @@ Maven:
 <dependency>
   <groupId>io.github.maxrev-dev</groupId>
   <artifactId>gdal-all</artifactId>
-  <version>3.13.3.637</version>
+  <version>3.13.3.653</version>
 </dependency>
 ```
 
@@ -63,7 +63,7 @@ data paths automatically; call `Gdal.configureAll()` to register all drivers.
 
 Linux musl distributions, including Alpine, are not supported. The artifact
 version is the native bundle version, `GDAL_VERSION.N`, for example
-`3.13.3.637`; `-SNAPSHOT` may be appended for non-release builds. GDAL source
+`3.13.3.653`; `-SNAPSHOT` may be appended for non-release builds. GDAL source
 and headers must match the version recorded in the bundle manifest.
 
 ## Build locally
@@ -80,7 +80,7 @@ public gdal.netcore release:
 
 ```sh
 python3 scripts/bundle.py --local /path/to/bundle-or-tar.gz --rid osx-arm64 --output build/bundle
-python3 scripts/bundle.py --release 3.13.3.637 --rid osx-arm64 --output build/bundle
+python3 scripts/bundle.py --release 3.13.3.653 --rid osx-arm64 --output build/bundle
 ```
 
 Use the RID for your machine (`linux-x64`, `linux-arm64`, `osx-x64`,
@@ -93,7 +93,7 @@ bundle, stage the resources, and test (example for macOS ARM64):
 ```sh
 python3 scripts/build.py --bundle build/bundle --build build/native
 python3 scripts/package.py --bundle build/bundle --jni build/native/cmake/libgdalalljni.dylib --output build/native/resources
-./gradlew :gdal:test :gdal-natives:nativeJar -PbundleVersion=3.13.3.637 -Pclassifier=osx-aarch64
+./gradlew :gdal:test :gdal-natives:nativeJar -PbundleVersion=3.13.3.653 -Pclassifier=osx-aarch64
 ```
 
 On Linux the JNI filename is `libgdalalljni.so`; on Windows it is

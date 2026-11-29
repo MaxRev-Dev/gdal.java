@@ -70,7 +70,7 @@ def main():
     parser = argparse.ArgumentParser()
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--local", type=Path, help="extracted bundle directory or tar.gz")
-    source.add_argument("--release", help="bundle version, e.g. 3.13.3.637")
+    source.add_argument("--release", help="bundle version, e.g. 3.13.3.653")
     parser.add_argument("--rid", required=True, choices=RIDS)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
