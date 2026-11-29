@@ -10,6 +10,8 @@ from pathlib import Path
 
 from scripts.bundle import validate_bundle, release_url
 import scripts.bundle as bundle
+from scripts.bundle_pins import parse_sha256sums, verify_archive
+from scripts.update_bundle_lock import write_release_pins
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from build import verify_source_archive
@@ -17,6 +19,35 @@ from version import read_version
 
 
 class BundleTest(unittest.TestCase):
+    def test_release_pin_update_requires_all_five_valid_hashes(self):
+        version = "3.13.3.637"
+        lines = "\n".join("a" * 64 + "  gdal-native-" + version + "-" + rid + ".tar.gz" for rid in bundle.RIDS)
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary) / "gdal-native.sha256"
+            write_release_pins(version, lines, target)
+            original = target.read_text()
+            self.assertEqual(5, len(original.splitlines()))
+            with self.assertRaisesRegex(ValueError, "missing"):
+                write_release_pins(version, lines.splitlines()[0], target)
+            self.assertEqual(original, target.read_text())
+
+    def test_asset_pins_cover_all_rids_and_reject_changed_archives(self):
+        version = "3.13.3.637"
+        digest = hashlib.sha256(b"archive").hexdigest()
+        lines = "\n".join(digest + "  gdal-native-" + version + "-" + rid + ".tar.gz" for rid in bundle.RIDS)
+        pins = parse_sha256sums(version, lines)
+        with tempfile.TemporaryDirectory() as temporary:
+            archive = Path(temporary) / "archive.tar.gz"
+            archive.write_bytes(b"archive")
+            verify_archive(archive, pins["linux-x64"])
+            archive.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                verify_archive(archive, pins["linux-x64"])
+        with self.assertRaisesRegex(ValueError, "missing"):
+            parse_sha256sums(version, lines.splitlines()[0])
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            parse_sha256sums(version, lines + "\n" + lines.splitlines()[0])
+
     def test_release_download_uses_no_github_credentials(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -39,6 +70,9 @@ class BundleTest(unittest.TestCase):
                 for path in source.rglob("*"):
                     if path.is_file():
                         tar.add(path, arcname=path.relative_to(source).as_posix())
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            lock = root / "gdal-native.sha256"
+            lock.write_text("\n".join(digest + "  gdal-native-3.13.3.637-" + rid + ".tar.gz" for rid in bundle.RIDS))
             received = []
 
             class Handler(http.server.BaseHTTPRequestHandler):
@@ -58,11 +92,17 @@ class BundleTest(unittest.TestCase):
             try:
                 url = f"http://127.0.0.1:{server.server_port}/bundle.tar.gz"
                 args = ["bundle.py", "--release", "3.13.3.637", "--rid", "linux-x64", "--output", str(root / "output")]
-                with patch.object(bundle, "release_url", return_value=url), patch.object(sys, "argv", args), \
+                with patch.object(bundle, "release_url", return_value=url), patch.object(bundle, "LOCK_FILE", lock), patch.object(sys, "argv", args), \
                         patch.dict("os.environ", {"GH_TOKEN": "do-not-send"}):
                     bundle.main()
                 self.assertEqual([None], received)
                 self.assertEqual(b"proj", (root / "output/share/proj/proj.db").read_bytes())
+                lock.write_text("\n".join("0" * 64 + "  gdal-native-3.13.3.637-" + rid + ".tar.gz" for rid in bundle.RIDS))
+                with patch.object(bundle, "release_url", return_value=url), patch.object(bundle, "LOCK_FILE", lock), \
+                        patch.object(sys, "argv", args), patch.object(bundle, "extract") as extract:
+                    with self.assertRaisesRegex(ValueError, "checksum"):
+                        bundle.main()
+                    extract.assert_not_called()
             finally:
                 server.shutdown()
                 thread.join()

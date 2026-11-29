@@ -1,17 +1,137 @@
-name: Release skeleton (disabled)
+name: Publish to Maven Central
 on:
   workflow_dispatch:
+    inputs:
+      ci_run_id:
+        description: Successful Build and test workflow run for this exact commit
+        required: true
+        type: string
+      dry_run:
+        description: Sign and validate without uploading
+        type: boolean
+        required: true
+        default: true
 permissions:
   contents: read
+  actions: read
+concurrency:
+  group: central-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  central-portal:
-    if: ${{ github.event_name == 'disabled' }}
+  verify-ci:
     runs-on: ubuntu-22.04
-    env:
-      MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
-      MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
-      SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-      SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
     steps:
-      - name: Placeholder
-        run: echo 'Central Portal publishing and signing are not implemented.'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify successful CI for the exact release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN_ID: ${{ inputs.ci_run_id }}
+        shell: bash
+        run: |
+          case "$CI_RUN_ID" in ''|*[!0-9]*) echo 'Invalid CI run ID'; exit 1 ;; esac
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID" > "$RUNNER_TEMP/ci-run.json"
+          python scripts/verify_ci_run.py "$RUNNER_TEMP/ci-run.json" "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+  consumer:
+    needs: verify-ci
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-22.04-arm, macos-15-intel, macos-15, windows-2022]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Read native bundle version
+        run: python scripts/version.py
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: maven-repository
+          path: build/repo
+          run-id: ${{ inputs.ci_run_id }}
+          github-token: ${{ github.token }}
+      - name: Verify no system GDAL on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if ldconfig -p | grep 'libgdal\.so' >/dev/null; then echo 'System GDAL is installed'; exit 1; fi
+      - name: Verify no system GDAL on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          if brew list --versions gdal | grep -q .; then echo 'System GDAL is installed'; exit 1; fi
+      - name: Verify no system GDAL on Windows PATH
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (Get-Command gdalinfo.exe -ErrorAction SilentlyContinue) { throw 'System GDAL is installed' }
+          foreach ($dir in $env:PATH.Split(';')) {
+            if ($dir -and (Test-Path -LiteralPath $dir)) {
+              if (Get-ChildItem -LiteralPath $dir -Filter 'gdal*.dll' -ErrorAction SilentlyContinue) { throw 'System GDAL DLL is on PATH' }
+            }
+          }
+      - name: Test published-style artifacts
+        shell: bash
+        env:
+          LD_LIBRARY_PATH: ''
+          DYLD_LIBRARY_PATH: ''
+          GDAL_DATA: ''
+          PROJ_DATA: ''
+          PROJ_LIB: ''
+        run: ./gradlew -p consumer test -PbundleVersion="$BUNDLE_VERSION" --no-daemon
+
+  central-portal:
+    needs: [verify-ci, consumer]
+    environment: release
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Read native bundle version
+        run: python scripts/version.py
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: maven-repository
+          path: build/repo
+          run-id: ${{ inputs.ci_run_id }}
+          github-token: ${{ github.token }}
+      - name: Validate publication and checksums
+        run: python scripts/central.py validate --version "$BUNDLE_VERSION"
+      - name: Sign artifacts with the in-memory key
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: ./gradlew signCentralRepository -PsignRepository=true -PbundleVersion="$BUNDLE_VERSION" --no-daemon
+      - name: Verify signatures and package Central bundle
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          python scripts/central.py verify-signatures --version "$BUNDLE_VERSION"
+          python scripts/central.py bundle --version "$BUNDLE_VERSION"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: central-bundle-${{ github.sha }}
+          path: build/central-bundle.zip
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload and publish via Central Portal
+        if: ${{ !inputs.dry_run }}
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: python scripts/central.py upload --version "$BUNDLE_VERSION"

@@ -11,7 +11,12 @@ import tarfile
 import tempfile
 import urllib.request
 
-RIDS = ("win-x64", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64")
+try:
+    from .bundle_pins import RIDS, parse_sha256sums, verify_archive
+except ImportError:
+    from bundle_pins import RIDS, parse_sha256sums, verify_archive
+
+LOCK_FILE = Path(__file__).resolve().parent.parent / "gdal-native.sha256"
 
 
 def release_url(version, rid):
@@ -81,7 +86,9 @@ def main():
                 archive = args.local
             else:
                 archive = temp / "bundle.tar.gz"
+                pins = parse_sha256sums(args.release, LOCK_FILE.read_text(encoding="ascii"))
                 urllib.request.urlretrieve(release_url(args.release, args.rid), archive)
+                verify_archive(archive, pins[args.rid])
             extract(archive, bundle)
         manifest = validate_bundle(bundle, args.rid)
         if args.release and manifest["version"] != args.release:

@@ -5,9 +5,9 @@ libraries for Java applications. It consumes native bundles produced by the
 sibling [gdal.netcore](https://github.com/MaxRev-Dev/gdal.netcore) project; it
 does not build GDAL and does not require an installed GDAL at runtime.
 
-**Status:** bootstrap in progress. Maven Central publication is not enabled yet;
-the coordinates below describe the planned artifacts and are also usable with
-the local Maven repository produced by the build.
+**Status:** bootstrap in progress. The coordinates below are usable with the
+local Maven repository produced by the build and with Maven Central after the
+first release is published.
 
 ## Install
 
@@ -108,12 +108,29 @@ repository. All five classifier jars must be assembled there before testing
 
 CI reads the bundle version from `gdal-native.version` and downloads the five
 assets from the matching public `native-v<version>` release without a token.
-To update CI, change that single version file once the release is available.
-Until the matching bundle assets exist, native build jobs cannot complete.
-`release.yml` is a disabled, manual-only Central Portal skeleton; uploading
-artifacts is not implemented.
-The Gradle signing configuration is opt-in with `-PsignArtifacts=true` and
-reads `SIGNING_KEY` and `SIGNING_PASSWORD` from the environment.
+Each archive is checked against `gdal-native.sha256` before extraction. To
+update, change the one-line version file, run `python3 scripts/update_bundle_lock.py`
+to import the release's `SHA256SUMS`, and review and commit both files. Until
+the matching assets and reviewed pins exist, native build jobs cannot complete.
+
+## Publishing to Maven Central
+
+The manual **Publish to Maven Central** workflow accepts a successful `Build
+and test` workflow run ID for the exact checked-out commit. It downloads that
+run's Maven repository, repeats the published-artifact consumer test on all
+five platforms, then validates and signs the artifacts in the `release`
+environment. Its `dry_run` input defaults to true: this creates and validates
+the signed Central Portal bundle without uploading. With `dry_run` disabled,
+the workflow uploads the bundle to the Central Portal API for automatic
+publication and waits for the deployment result.
+
+Configure `SIGNING_KEY` and `SIGNING_PASSWORD` for the `release` environment,
+and make the signing public key available to Maven Central. The upload step
+uses `MAVEN_CENTRAL_USERNAME` and `MAVEN_CENTRAL_PASSWORD` user-token secrets;
+dry runs need only the signing secrets. The signing key is supplied to Gradle
+in memory, and signature verification uses a temporary memory-backed keyring.
+Use a successful push or manually dispatched CI run, not a pull-request merge
+ref; both the run and release workflow must use the same commit.
 
 CI currently builds Linux JNI on Ubuntu 22.04 for the glibc 2.35 floor. Before
 the April 2027 retirement of the 22.04 runner image, move those builds into an

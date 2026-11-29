@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import urllib.request
 
 from bundle import validate_bundle
@@ -50,20 +51,23 @@ def main():
     if not re.search(r"\bSWIG Version 4\.4\.1\b", swig_version):
         raise ValueError("SWIG 4.4.1 is required; got " + swig_version.strip())
     build.mkdir(parents=True, exist_ok=True)
-    source = build / ("gdal-" + version)
     archive = build / ("gdal-" + version + ".tar.gz")
     lock_file = Path(__file__).resolve().parent.parent / "shared/gdal-source.lock"
-    locked_source_digest(version, lock_file)
+    source_digest = locked_source_digest(version, lock_file)
+    source = build / ("gdal-" + version + "-" + source_digest)
     if not archive.exists():
         urllib.request.urlretrieve("https://codeload.github.com/OSGeo/gdal/tar.gz/refs/tags/v" + version, archive)
     verify_source_archive(archive, version, lock_file)
     if not source.is_dir():
-        with tarfile.open(archive) as tar:
-            for member in tar.getmembers():
-                path = Path(member.name)
-                if path.is_absolute() or ".." in path.parts or member.issym() or member.islnk():
-                    raise ValueError("unsafe GDAL source archive")
-            tar.extractall(build)
+        with tempfile.TemporaryDirectory(dir=build) as temporary:
+            with tarfile.open(archive) as tar:
+                for member in tar.getmembers():
+                    path = Path(member.name)
+                    if (path.is_absolute() or ".." in path.parts or not (member.isfile() or member.isdir())
+                            or not path.parts or path.parts[0] != "gdal-" + version):
+                        raise ValueError("unsafe GDAL source archive")
+                tar.extractall(temporary)
+            os.replace(Path(temporary) / ("gdal-" + version), source)
     generated = build / "generated"
     if generated.exists():
         shutil.rmtree(generated)
