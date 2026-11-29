@@ -4,6 +4,7 @@ java {
     sourceCompatibility = JavaVersion.VERSION_11
     targetCompatibility = JavaVersion.VERSION_11
     withSourcesJar()
+    withJavadocJar()
 }
 
 val generatedDir = rootProject.layout.buildDirectory.dir("native/generated")
@@ -22,6 +23,10 @@ sourceSets.main { resources.srcDir(versionResources) }
 tasks.processResources { dependsOn(generateVersion) }
 tasks.named("sourcesJar") { dependsOn(generateVersion) }
 tasks.withType<JavaCompile>().configureEach { options.release = 11 }
+tasks.withType<Javadoc>().configureEach {
+    (options as StandardJavadocDocletOptions).addStringOption("Xdoclint:none", "-quiet")
+    (options as StandardJavadocDocletOptions).addBooleanOption("notimestamp", true)
+}
 dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

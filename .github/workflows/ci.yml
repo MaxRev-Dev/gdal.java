@@ -13,10 +13,10 @@ on:
         required: false
 permissions:
   contents: read
+  actions: read
 env:
-  BUNDLE_VERSION: ${{ inputs.bundle_version || vars.NATIVE_BUNDLE_VERSION || '3.13.3.637' }}
+  BUNDLE_VERSION: ${{ inputs.bundle_version || vars.NATIVE_BUNDLE_VERSION }}
   BUNDLE_RUN_ID: ${{ inputs.bundle_run_id || vars.NATIVE_BUNDLE_RUN_ID }}
-  GH_TOKEN: ${{ secrets.GDAL_BUNDLE_TOKEN || github.token }}
 
 jobs:
   native:
@@ -51,6 +51,20 @@ jobs:
         shell: bash
         run: |
           if brew list --versions gdal | grep -q .; then echo 'System GDAL is installed'; exit 1; fi
+      - name: Verify no system GDAL on Windows PATH
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (Get-Command gdalinfo.exe -ErrorAction SilentlyContinue) { throw 'System GDAL is installed' }
+          foreach ($dir in $env:PATH.Split(';')) {
+            if ($dir -and (Test-Path -LiteralPath $dir)) {
+              if (Get-ChildItem -LiteralPath $dir -Filter 'gdal*.dll' -ErrorAction SilentlyContinue) { throw 'System GDAL DLL is on PATH' }
+            }
+          }
+      - name: Fetch native bundle
+        env:
+          GH_TOKEN: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.GDAL_BUNDLE_TOKEN || github.token }}
+        run: python scripts/ci-fetch.py
       - name: Install pinned SWIG on Unix
         if: runner.os != 'Windows'
         shell: bash
@@ -61,18 +75,24 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install swig --version 4.4.1 --allow-downgrade --force -y --no-progress
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $swig = Get-ChildItem C:\tools -Filter swig.exe -Recurse | Select-Object -First 1
-          if (-not $swig) { throw 'SWIG executable not found' }
-          $swig.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Fetch, build, and test
+          $locked = (Get-Content shared/swigwin.lock).Trim() -split '\s+'
+          $unixVersion = ((Get-Content shared/swig.lock).Trim() -split '\s+')[0]
+          if ($locked.Count -ne 2 -or $locked[0] -ne $unixVersion) { throw 'Invalid SWIG lock' }
+          $archive = Join-Path $env:RUNNER_TEMP 'swigwin.zip'
+          Invoke-WebRequest -Uri "https://downloads.sourceforge.net/project/swig/swigwin/swigwin-$($locked[0])/swigwin-$($locked[0]).zip" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $locked[1]) { throw 'SWIG checksum mismatch' }
+          Expand-Archive $archive -DestinationPath $env:RUNNER_TEMP
+          $directory = Join-Path $env:RUNNER_TEMP "swigwin-$($locked[0])"
+          $version = (& (Join-Path $directory 'swig.exe') -version | Out-String)
+          if ($version -notmatch "SWIG Version $([regex]::Escape($locked[0]))") { throw 'SWIG version mismatch' }
+          $directory | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Build and test
         run: python scripts/ci-build.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: matrix.java == '17'
         with:
           name: native-${{ matrix.rid }}
-          path: gdal-natives/build/libs/*-${{ env.BUNDLE_VERSION }}-*.jar
+          path: build/native-jar/*.jar
           if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: matrix.rid == 'linux-x64' && matrix.java == '17'
@@ -92,6 +112,10 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: base-maven-repo
@@ -104,10 +128,8 @@ jobs:
       - name: Assemble published-style repository
         shell: bash
         run: |
-          target="build/repo/io/github/maxrev-dev/gdal-natives/$BUNDLE_VERSION"
-          mkdir -p "$target"
-          cp build/native-jars/*.jar "$target/"
-          test "$(find "$target" -name '*-*.jar' | wc -l)" -eq 5
+          test "$(find build/native-jars -name '*.jar' | wc -l)" -eq 5
+          ./gradlew :gdal-natives:publish -PbundleVersion="$BUNDLE_VERSION" -PnativeJarDir=build/native-jars --no-daemon
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: maven-repository
@@ -140,6 +162,22 @@ jobs:
         shell: bash
         run: |
           if brew list --versions gdal | grep -q .; then echo 'System GDAL is installed'; exit 1; fi
+      - name: Verify no system GDAL on Windows PATH
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (Get-Command gdalinfo.exe -ErrorAction SilentlyContinue) { throw 'System GDAL is installed' }
+          foreach ($dir in $env:PATH.Split(';')) {
+            if ($dir -and (Test-Path -LiteralPath $dir)) {
+              if (Get-ChildItem -LiteralPath $dir -Filter 'gdal*.dll' -ErrorAction SilentlyContinue) { throw 'System GDAL DLL is on PATH' }
+            }
+          }
       - name: Test artifacts as a consumer
         shell: bash
+        env:
+          LD_LIBRARY_PATH: ''
+          DYLD_LIBRARY_PATH: ''
+          GDAL_DATA: ''
+          PROJ_DATA: ''
+          PROJ_LIB: ''
         run: ./gradlew -p consumer test -PbundleVersion="$BUNDLE_VERSION" --no-daemon

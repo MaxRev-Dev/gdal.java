@@ -1,4 +1,5 @@
 plugins { `java-library`; `maven-publish` }
+java { withSourcesJar(); withJavadocJar() }
 tasks.withType<GenerateModuleMetadata>().configureEach { enabled = false }
 
 val classifiers = listOf("linux-x86_64", "linux-aarch64", "osx-x86_64", "osx-aarch64", "windows-x86_64")

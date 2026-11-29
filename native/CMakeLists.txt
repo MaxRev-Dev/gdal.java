@@ -2,12 +2,28 @@ cmake_minimum_required(VERSION 3.16)
 project(gdal_java_jni LANGUAGES C CXX)
 find_package(JNI REQUIRED)
 add_library(gdalalljni SHARED
+  "${CMAKE_CURRENT_SOURCE_DIR}/configure.cpp"
   "${GDAL_GENERATED}/org/gdal/gdalconst/gdalconst_wrap.c"
   "${GDAL_GENERATED}/org/gdal/gdal/gdal_wrap.cpp"
   "${GDAL_GENERATED}/org/gdal/ogr/ogr_wrap.cpp"
   "${GDAL_GENERATED}/org/gdal/osr/osr_wrap.cpp")
 target_include_directories(gdalalljni PRIVATE "${GDAL_BUNDLE}/include" ${JNI_INCLUDE_DIRS})
 target_link_libraries(gdalalljni PRIVATE "${GDAL_LIBRARY}")
+include(CheckLibraryExists)
+if(UNIX AND NOT APPLE)
+  set(CMAKE_REQUIRED_LINK_OPTIONS "-Wl,-rpath-link,${GDAL_BUNDLE}/lib")
+endif()
+unset(GDAL_HAS_GNM CACHE)
+check_library_exists("${GDAL_LIBRARY}" GNMCastToNetwork "" GDAL_HAS_GNM)
+unset(CMAKE_REQUIRED_LINK_OPTIONS)
+if(GDAL_HAS_GNM)
+  target_sources(gdalalljni PRIVATE "${GDAL_GENERATED}/org/gdal/gnm/gnm_wrap.cpp")
+endif()
+if(WIN32)
+  add_library(gdalbootstrap SHARED "${CMAKE_CURRENT_SOURCE_DIR}/bootstrap-windows.c")
+  target_include_directories(gdalbootstrap PRIVATE ${JNI_INCLUDE_DIRS})
+  target_compile_definitions(gdalbootstrap PRIVATE _WIN32_WINNT=0x0602)
+endif()
 if(NOT MSVC)
   target_compile_options(gdalalljni PRIVATE -fno-strict-aliasing)
 endif()

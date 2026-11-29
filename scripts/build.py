@@ -18,6 +18,20 @@ def run(*command, **kwargs):
     subprocess.run(list(map(str, command)), check=True, **kwargs)
 
 
+def locked_source_digest(version, lock_file):
+    lock = dict(line.split() for line in Path(lock_file).read_text().splitlines() if line.strip())
+    if version not in lock:
+        raise ValueError("GDAL source version is not pinned in shared/gdal-source.lock: " + version)
+    return lock[version]
+
+
+def verify_source_archive(archive, version, lock_file):
+    expected = locked_source_digest(version, lock_file)
+    actual = hashlib.sha256(Path(archive).read_bytes()).hexdigest()
+    if actual != expected:
+        raise ValueError("GDAL source archive checksum mismatch")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bundle", required=True, type=Path)
@@ -37,9 +51,13 @@ def main():
         raise ValueError("SWIG 4.4.1 is required; got " + swig_version.strip())
     build.mkdir(parents=True, exist_ok=True)
     source = build / ("gdal-" + version)
-    if not source.is_dir():
-        archive = build / ("gdal-" + version + ".tar.gz")
+    archive = build / ("gdal-" + version + ".tar.gz")
+    lock_file = Path(__file__).resolve().parent.parent / "shared/gdal-source.lock"
+    locked_source_digest(version, lock_file)
+    if not archive.exists():
         urllib.request.urlretrieve("https://codeload.github.com/OSGeo/gdal/tar.gz/refs/tags/v" + version, archive)
+    verify_source_archive(archive, version, lock_file)
+    if not source.is_dir():
         with tarfile.open(archive) as tar:
             for member in tar.getmembers():
                 path = Path(member.name)
@@ -49,7 +67,7 @@ def main():
     generated = build / "generated"
     if generated.exists():
         shutil.rmtree(generated)
-    for name in ("gdalconst", "gdal", "ogr", "osr"):
+    for name in ("gdalconst", "gdal", "ogr", "osr", "gnm"):
         output = generated / "org/gdal" / name
         output.mkdir(parents=True)
         extension = "c" if name == "gdalconst" else "cpp"

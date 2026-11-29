@@ -11,6 +11,10 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.LinkOption;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.UserPrincipal;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -19,22 +23,26 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.Set;
 
 /** Loads the packaged JNI library and its native dependencies once per JVM. */
 public final class GdalNatives {
     private static Path loadedRoot;
+    private static native void configureNative(byte[] gdalData, byte[] projData);
+    private static native void loadWindowsLibrary(String library);
 
     private GdalNatives() { }
 
     public static synchronized void load() {
         if (loadedRoot != null) return;
-        String classifier = classifier(System.getProperty("os.name"), System.getProperty("os.arch"));
+        String classifier = "native path";
         try {
             String override = System.getProperty("gdal.native.path");
             Path root;
             if (override != null && !override.isEmpty()) {
                 root = Paths.get(override).toAbsolutePath();
             } else {
+                classifier = classifier(System.getProperty("os.name"), System.getProperty("os.arch"));
                 Properties properties = new Properties();
                 try (InputStream input = resource("META-INF/gdal-java/version.properties")) {
                     properties.load(input);
@@ -76,14 +84,25 @@ public final class GdalNatives {
             }
             Path library = root.resolve("lib").resolve(System.mapLibraryName("gdalalljni"));
             try {
+                if (isWindows()) {
+                    Path bootstrap = root.resolve("lib").resolve(System.mapLibraryName("gdalbootstrap"));
+                    System.load(bootstrap.toAbsolutePath().toString());
+                    loadWindowsLibrary(library.toAbsolutePath().toString());
+                }
                 System.load(library.toAbsolutePath().toString());
+                configureNative(root.resolve("share/gdal").toString().getBytes(StandardCharsets.UTF_8),
+                    root.resolve("share/proj").toString().getBytes(StandardCharsets.UTF_8));
             } catch (UnsatisfiedLinkError e) {
-                throw new IllegalStateException("Cannot load GDAL JNI from " + library
-                    + ". Linux bundles require glibc 2.35 or later; musl is unsupported.", e);
+                UnsatisfiedLinkError error = new UnsatisfiedLinkError("Cannot load GDAL JNI from " + library
+                    + ". Linux bundles require glibc 2.35 or later; musl is unsupported.");
+                error.initCause(e);
+                throw error;
             }
             loadedRoot = root;
-        } catch (IOException e) {
-            throw new IllegalStateException("Unable to prepare GDAL natives for " + classifier + ": " + e.getMessage(), e);
+        } catch (IOException | RuntimeException e) {
+            UnsatisfiedLinkError error = new UnsatisfiedLinkError("Unable to prepare GDAL natives for " + classifier + ": " + e.getMessage());
+            error.initCause(e);
+            throw error;
         }
     }
 
@@ -104,7 +123,11 @@ public final class GdalNatives {
         return platform + "-" + cpu;
     }
 
-    private static Path cacheBase() {
+    private static boolean isWindows() {
+        return System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("windows");
+    }
+
+    private static Path cacheBase() throws IOException {
         String home = System.getProperty("user.home");
         if (home != null && !home.isEmpty()) {
             Path cache = Paths.get(home, ".cache", "gdal-java");
@@ -113,7 +136,27 @@ public final class GdalNatives {
                 if (Files.isWritable(cache)) return cache;
             } catch (IOException | SecurityException ignored) { }
         }
-        return Paths.get(System.getProperty("java.io.tmpdir"), "gdal-java");
+        Path temporary = Paths.get(System.getProperty("java.io.tmpdir"));
+        String user = System.getProperty("user.name", "unknown");
+        String safeUser = user.replaceAll("[^A-Za-z0-9_.-]", "_");
+        if (safeUser.isEmpty()) safeUser = "unknown";
+        Path base = temporary.resolve("gdal-java-" + safeUser);
+        Path probe = Files.createTempFile(temporary, "gdal-java-owner-", ".tmp");
+        UserPrincipal owner;
+        try { owner = Files.getOwner(probe, LinkOption.NOFOLLOW_LINKS); }
+        finally { Files.deleteIfExists(probe); }
+        boolean posix = Files.getFileStore(temporary).supportsFileAttributeView("posix");
+        Set<PosixFilePermission> privatePermissions = PosixFilePermissions.fromString("rwx------");
+        try {
+            if (posix) Files.createDirectory(base, PosixFilePermissions.asFileAttribute(privatePermissions));
+            else Files.createDirectory(base);
+        } catch (java.nio.file.FileAlreadyExistsException ignored) { }
+        if (!Files.isDirectory(base, LinkOption.NOFOLLOW_LINKS)
+                || !Files.getOwner(base, LinkOption.NOFOLLOW_LINKS).equals(owner))
+            throw new IOException("Unsafe temporary GDAL cache: " + base);
+        if (posix && !Files.getPosixFilePermissions(base, LinkOption.NOFOLLOW_LINKS).equals(privatePermissions))
+            throw new IOException("Temporary GDAL cache must have 0700 permissions: " + base);
+        return base;
     }
 
     private static InputStream resource(String name) throws IOException {
@@ -124,15 +167,13 @@ public final class GdalNatives {
 
     private static List<Entry> readIndex(String prefix) throws IOException {
         List<Entry> entries = new ArrayList<>();
-        boolean hasLoadOrder = false;
+        List<String> loadOrder = new ArrayList<>();
         try (InputStream in = resource(prefix + "index.sha256")) {
             String text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
             for (String line : text.split("\\R")) {
                 if (line.isEmpty()) continue;
                 if (line.startsWith("# load ")) {
-                    if (hasLoadOrder || !line.equals("# load lib/" + System.mapLibraryName("gdalalljni")))
-                        throw new IOException("Invalid native load order");
-                    hasLoadOrder = true;
+                    loadOrder.add(line.substring(7));
                     continue;
                 }
                 if (!line.matches("[0-9a-f]{64}  [A-Za-z0-9_./+@-]+")) throw new IOException("Invalid native index entry");
@@ -143,7 +184,12 @@ public final class GdalNatives {
                 entries.add(new Entry(path, line.substring(0, 64)));
             }
         }
-        if (entries.isEmpty() || !hasLoadOrder) throw new IOException("Incomplete native index");
+        List<String> expected = new ArrayList<>();
+        if (isWindows()) expected.add("lib/" + System.mapLibraryName("gdalbootstrap"));
+        expected.add("lib/" + System.mapLibraryName("gdalalljni"));
+        if (entries.isEmpty() || !loadOrder.equals(expected)) throw new IOException("Invalid native load order");
+        for (String path : expected)
+            if (entries.stream().noneMatch(entry -> entry.path.equals(path))) throw new IOException("Missing load entry " + path);
         return entries;
     }
 
