@@ -1,16 +1,95 @@
 import hashlib
+import http.server
 import json
 import tempfile
+import threading
+import tarfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
-from scripts.bundle import validate_bundle
+from scripts.bundle import validate_bundle, release_url
+import scripts.bundle as bundle
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from build import verify_source_archive
+from version import read_version
 
 
 class BundleTest(unittest.TestCase):
+    def test_release_download_uses_no_github_credentials(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source"
+            files = {
+                "include/gdal.h": b"header", "share/gdal/data": b"gdal",
+                "share/proj/proj.db": b"proj", "lib/gdal.so": b"library",
+                "lib/proj.so": b"dependency",
+            }
+            for name, content in files.items():
+                path = source / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+            manifest = {"bundleFormat": 1, "version": "3.13.3.637", "rid": "linux-x64",
+                        "gdalVersion": "3.13.3", "linkNames": {"gdal": "gdal.so", "proj": "proj.so"},
+                        "files": {name: hashlib.sha256(content).hexdigest() for name, content in files.items()}}
+            (source / "manifest.json").write_text(json.dumps(manifest))
+            archive = root / "bundle.tar.gz"
+            with tarfile.open(archive, "w:gz") as tar:
+                for path in source.rglob("*"):
+                    if path.is_file():
+                        tar.add(path, arcname=path.relative_to(source).as_posix())
+            received = []
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def do_GET(self):
+                    received.append(self.headers.get("Authorization"))
+                    content = archive.read_bytes()
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(content)
+
+                def log_message(self, *args):
+                    pass
+
+            server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                url = f"http://127.0.0.1:{server.server_port}/bundle.tar.gz"
+                args = ["bundle.py", "--release", "3.13.3.637", "--rid", "linux-x64", "--output", str(root / "output")]
+                with patch.object(bundle, "release_url", return_value=url), patch.object(sys, "argv", args), \
+                        patch.dict("os.environ", {"GH_TOKEN": "do-not-send"}):
+                    bundle.main()
+                self.assertEqual([None], received)
+                self.assertEqual(b"proj", (root / "output/share/proj/proj.db").read_bytes())
+            finally:
+                server.shutdown()
+                thread.join()
+                server.server_close()
+
+    def test_version_file_requires_exactly_one_bundle_version(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            version_file = Path(temporary) / "gdal-native.version"
+            version_file.write_text("3.13.3.637\n")
+            self.assertEqual("3.13.3.637", read_version(version_file))
+            for invalid in ("", "3.13.3.637-SNAPSHOT", "3.13.3.637\n3.13.3.638"):
+                version_file.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    read_version(version_file)
+
+    def test_release_url_uses_public_immutable_version_and_rid(self):
+        self.assertEqual(
+            "https://github.com/MaxRev-Dev/gdal.netcore/releases/download/"
+            "native-v3.13.3.637/gdal-native-3.13.3.637-osx-arm64.tar.gz",
+            release_url("3.13.3.637", "osx-arm64"),
+        )
+        for version in ("3.13.3.637/../other", "3.13.3.637-SNAPSHOT", ""):
+            with self.assertRaises(ValueError):
+                release_url(version, "osx-arm64")
+        with self.assertRaises(ValueError):
+            release_url("3.13.3.637", "../win-x64")
+
     def test_source_archive_must_match_locked_version_and_digest(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

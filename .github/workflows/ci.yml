@@ -4,19 +4,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      bundle_version:
-        description: Bundle version
-        required: true
-      bundle_run_id:
-        description: gdal.netcore workflow run ID (empty uses release assets)
-        required: false
 permissions:
   contents: read
-  actions: read
-env:
-  BUNDLE_VERSION: ${{ inputs.bundle_version || vars.NATIVE_BUNDLE_VERSION }}
-  BUNDLE_RUN_ID: ${{ inputs.bundle_run_id || vars.NATIVE_BUNDLE_RUN_ID }}
 
 jobs:
   native:
@@ -37,6 +26,10 @@ jobs:
       BUNDLE_RID: ${{ matrix.rid }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Read native bundle version
+        run: python scripts/version.py
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin
@@ -62,8 +55,6 @@ jobs:
             }
           }
       - name: Fetch native bundle
-        env:
-          GH_TOKEN: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.GDAL_BUNDLE_TOKEN || github.token }}
         run: python scripts/ci-fetch.py
       - name: Install pinned SWIG on Unix
         if: runner.os != 'Windows'
@@ -112,6 +103,10 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Read native bundle version
+        run: python scripts/version.py
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin
@@ -144,6 +139,10 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Read native bundle version
+        run: python scripts/version.py
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin

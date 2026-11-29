@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build one native classifier using a release or workflow artifact."""
+"""Build one native classifier from a fetched bundle."""
 import json
 import os
 from pathlib import Path

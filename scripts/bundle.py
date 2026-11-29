@@ -7,11 +7,18 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
-import subprocess
 import tarfile
 import tempfile
+import urllib.request
 
 RIDS = ("win-x64", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64")
+
+
+def release_url(version, rid):
+    if not re.fullmatch(r"\d+\.\d+\.\d+\.\d+", version) or rid not in RIDS:
+        raise ValueError("invalid release version or RID")
+    filename = f"gdal-native-{version}-{rid}.tar.gz"
+    return f"https://github.com/MaxRev-Dev/gdal.netcore/releases/download/native-v{version}/{filename}"
 
 
 def validate_bundle(root, rid):
@@ -59,7 +66,6 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--local", type=Path, help="extracted bundle directory or tar.gz")
     source.add_argument("--release", help="bundle version, e.g. 3.13.3.637")
-    source.add_argument("--run", help="gdal.netcore GitHub Actions run ID")
     parser.add_argument("--rid", required=True, choices=RIDS)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
@@ -74,21 +80,12 @@ def main():
             if args.local:
                 archive = args.local
             else:
-                download = temp / "download"
-                download.mkdir()
-                if args.release:
-                    subprocess.run(["gh", "release", "download", "native-v" + args.release,
-                                    "--repo", "MaxRev-Dev/gdal.netcore", "--pattern",
-                                    f"gdal-native-{args.release}-{args.rid}.tar.gz", "--dir", str(download)], check=True)
-                else:
-                    subprocess.run(["gh", "run", "download", args.run, "--repo", "MaxRev-Dev/gdal.netcore",
-                                    "--name", "native-bundle-" + args.rid, "--dir", str(download)], check=True)
-                matches = list(download.glob("*.tar.gz"))
-                if len(matches) != 1:
-                    raise ValueError(f"expected one bundle archive, found {len(matches)}")
-                archive = matches[0]
+                archive = temp / "bundle.tar.gz"
+                urllib.request.urlretrieve(release_url(args.release, args.rid), archive)
             extract(archive, bundle)
         manifest = validate_bundle(bundle, args.rid)
+        if args.release and manifest["version"] != args.release:
+            raise ValueError("release version does not match bundle manifest")
         if args.output.exists():
             shutil.rmtree(args.output)
         os.replace(bundle, args.output)

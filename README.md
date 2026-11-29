@@ -70,24 +70,22 @@ and headers must match the version recorded in the bundle manifest.
 
 Prerequisites: Java 11+, Python 3.9+, CMake, a C/C++ toolchain, and exactly
 SWIG 4.4.1. The Gradle wrapper downloads Gradle 8.14.3 and verifies its checksum.
-To fetch an artifact from GitHub, install and authenticate the GitHub CLI.
 On Unix, `SWIG_INSTALL_PREFIX=/your/prefix ci/install-swig-unix.sh` builds the
 pinned SWIG release; put `/your/prefix/bin` on `PATH`.
 `shared/gdal-source.lock` pins the upstream GDAL source archive checksum;
 updating GDAL requires adding the new version and verified checksum there.
 
-First acquire the platform bundle. Choose exactly one of these source forms:
+First acquire the platform bundle from a local directory or archive, or from a
+public gdal.netcore release:
 
 ```sh
 python3 scripts/bundle.py --local /path/to/bundle-or-tar.gz --rid osx-arm64 --output build/bundle
 python3 scripts/bundle.py --release 3.13.3.637 --rid osx-arm64 --output build/bundle
-python3 scripts/bundle.py --run 123456789 --rid osx-arm64 --output build/bundle
 ```
 
 Use the RID for your machine (`linux-x64`, `linux-arm64`, `osx-x64`,
-`osx-arm64`, or `win-x64`). The run form downloads the corresponding
-`native-bundle-<rid>` workflow artifact from gdal.netcore; cross-repository
-artifact access may require a token with Actions read access.
+`osx-arm64`, or `win-x64`). The release form downloads the asset over HTTPS
+without authentication.
 
 Generate bindings from the GDAL tag in the manifest, build JNI against the
 bundle, stage the resources, and test (example for macOS ARM64):
@@ -102,17 +100,18 @@ On Linux the JNI filename is `libgdalalljni.so`; on Windows it is
 `gdalalljni.dll`, typically under `build/native/cmake/Release`. Build each
 classifier on its native platform. On Windows also pass
 `--bootstrap build/native/cmake/Release/gdalbootstrap.dll` to `package.py`.
-`scripts/ci-fetch.py` and `scripts/ci-build.py` automate these steps when
-`BUNDLE_RID` and `BUNDLE_VERSION` are set, with optional `BUNDLE_RUN_ID`. The
-build publishes to the local `build/repo` Maven repository. All five
-classifier jars must be assembled there before testing `gdal-all` as a consumer.
+`scripts/ci-fetch.py` and `scripts/ci-build.py` automate these steps with
+`BUNDLE_RID` set and `BUNDLE_VERSION` set to the value in
+`gdal-native.version`. The build publishes to the local `build/repo` Maven
+repository. All five classifier jars must be assembled there before testing
+`gdal-all` as a consumer.
 
-CI uses the repository variables `NATIVE_BUNDLE_VERSION` and optionally
-`NATIVE_BUNDLE_RUN_ID`, or manual workflow inputs. Until compatible bundle
-assets exist, native build jobs cannot complete. CI can use an optional
-`GDAL_BUNDLE_TOKEN` with cross-repository Actions read access for workflow
-artifacts; it is never exposed to pull requests from forks. `release.yml` is a disabled,
-manual-only Central Portal skeleton; uploading artifacts is not implemented.
+CI reads the bundle version from `gdal-native.version` and downloads the five
+assets from the matching public `native-v<version>` release without a token.
+To update CI, change that single version file once the release is available.
+Until the matching bundle assets exist, native build jobs cannot complete.
+`release.yml` is a disabled, manual-only Central Portal skeleton; uploading
+artifacts is not implemented.
 The Gradle signing configuration is opt-in with `-PsignArtifacts=true` and
 reads `SIGNING_KEY` and `SIGNING_PASSWORD` from the environment.
 
