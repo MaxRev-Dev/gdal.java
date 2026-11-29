@@ -6,8 +6,9 @@ from the same release. A separate GDAL installation is unnecessary.
 ## Install
 
 Use Java 11 or later. Add `io.github.maxrev-dev:gdal` and one
-`io.github.maxrev-dev:gdal-natives` runtime dependency for each platform you
-deploy to. Use the same version for all GDAL dependencies. The examples use
+`io.github.maxrev-dev:gdal-natives` runtime dependency for each platform
+where you run the application, including developer machines. Use the same
+version for all GDAL dependencies. The examples use
 version `3.13.3.653` from [Maven Central](https://central.sonatype.com/artifact/io.github.maxrev-dev/gdal/3.13.3.653).
 
 The examples install Linux x86-64 only. Uncomment the second runtime
@@ -227,11 +228,11 @@ published under the `native-v<version>` tag, for example
 
 | Error or symptom | What to check |
 | --- | --- |
-| `Unsupported GDAL platform` | Check the OS and architecture reported by the running JVM against the table above. For example, an Intel JVM running under Rosetta selects `osx-x86_64`. |
-| `Missing classpath resource ...; add the matching gdal-natives classifier` | Add the classifier named in the error to the runtime classpath and use the same version as `gdal`. |
+| `Unsupported GDAL platform` | Check the OS and architecture reported by the running JVM against the table above. |
+| `Missing classpath resource ...; add the matching gdal-natives classifier` | Add the classifier named in the error to the runtime classpath and use the same version as `gdal`. An Intel JVM running under Rosetta selects `osx-x86_64`. |
 | `Cannot load GDAL JNI from ...` | Read the cause for the OS loader error. On Linux, use a base image or OS with glibc 2.35 or newer. On macOS, check the minimum version above. With `gdal.native.path`, check the JNI library and its dependencies in `lib/`. |
-| `Unable to prepare GDAL natives` with a permissions error | Make the home cache writable, including any existing version directory and lock file. If the loader falls back to a custom `-Djava.io.tmpdir`, the Java user must be able to create files there and own the `gdal-java-<user>` directory. On POSIX filesystems that directory must have mode `0700`. |
-| Works in the IDE, fails in a shaded or fat JAR | Configure the packaging plugin to keep the `META-INF/gdal-java/` resources at their original classpath locations. That includes `version.properties` from `gdal` and every file under the version and classifier directory from each native JAR. Keep the native files' contents unchanged so their checksums still match. |
+| `Unable to prepare GDAL natives` with a permissions error | Make the home cache writable, including any existing version directory and lock file. If the loader falls back to `java.io.tmpdir`, the Java user must be able to create files there and own the `gdal-java-<user>` directory. On POSIX filesystems that directory must have mode `0700`. |
+| Works in the IDE, fails in a shaded or fat JAR | Keep the `META-INF/gdal-java/` resources at their original classpath locations, including `version.properties` from `gdal` and the full version and classifier directory from each native JAR. Preserve the files for checksum verification and keep the original `org.gdal.*` and `io.github.maxrevdev.gdal` package names for JNI symbol lookup. |
 
 ## Maintainers
 

@@ -10,8 +10,9 @@ prebuilt GDAL and PROJ SDK. See the
 - SWIG 4.4.1 on `PATH`. The Unix installer uses `curl`, `make`, and the
   PCRE2 development files. Run
   `SWIG_INSTALL_PREFIX=/path/to/swig ci/install-swig-unix.sh` and add
-  `/path/to/swig/bin` to `PATH`. On Windows, use the SWIG archive and checksum
-  pinned by the [CI workflow](../.github/workflows/ci.yml).
+  `/path/to/swig/bin` to `PATH`. On Windows, install the SWIG archive pinned
+  in [`shared/swigwin.lock`](../shared/swigwin.lock). See the
+  [CI workflow](../.github/workflows/ci.yml) for the download and checksum check.
 
 The wrapper downloads Gradle 8.14.3 and verifies its checksum.
 
@@ -45,6 +46,10 @@ the native resources, runs the Java tests, and publishes to the local Maven
 repository in `build/repo`. It also copies the classifier JAR to
 `build/native-jar`.
 
+For local snapshot builds, append `-SNAPSHOT` to `BUNDLE_VERSION` when
+running the build script. The native resources still use the bundle version
+without the suffix.
+
 ## Test the aggregate
 
 Build each classifier on its target platform. Copy the five classifier JARs
@@ -71,7 +76,3 @@ CI uses Ubuntu 22.04 for Linux JNI builds to keep the glibc 2.35 baseline.
    upstream source archive SHA-256 to
    [`shared/gdal-source.lock`](../shared/gdal-source.lock).
 4. Commit the version and lock file changes together.
-
-For local snapshot builds, append `-SNAPSHOT` to `BUNDLE_VERSION` when
-running the build script. The native resources still use the bundle version
-without the suffix.
