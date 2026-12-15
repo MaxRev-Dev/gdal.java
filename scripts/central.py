@@ -159,9 +159,10 @@ def validate_deployment_id(deployment):
     return deployment
 
 
-def wait_for_deployment(deployment, token, secrets, stop_at_validated):
+def wait_for_deployment(deployment, token, secrets, stop_at_validated, accept_publishing=False):
     deadline = time.monotonic() + 1800
     retry_delay = 2
+    state = None
     while time.monotonic() < deadline:
         url = PORTAL + "/status?" + urllib.parse.urlencode({"id": deployment})
         request = urllib.request.Request(url, data=b"", headers={"Authorization": "Bearer " + token}, method="POST")
@@ -195,7 +196,23 @@ def wait_for_deployment(deployment, token, secrets, stop_at_validated):
         if state not in ("PENDING", "VALIDATING", "VALIDATED", "PUBLISHING"):
             raise RuntimeError("Unexpected Central Portal state for " + deployment + ": " + safe_state)
         time.sleep(15)
+    if accept_publishing and state == "PUBLISHING":
+        # Central accepted the publish and cannot take it back; it can take well over
+        # 30 minutes to reach PUBLISHED, so don't report a successful release as failed.
+        print("::warning::Central Portal is still publishing deployment " + deployment
+              + "; check Maven Central later instead of publishing it again", flush=True)
+        return
     raise TimeoutError("Central Portal status timed out; inspect deployment " + deployment + " before retrying")
+
+
+def deployment_state(deployment, token, secrets):
+    url = PORTAL + "/status?" + urllib.parse.urlencode({"id": deployment})
+    request = urllib.request.Request(url, data=b"", headers={"Authorization": "Bearer " + token}, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.load(response).get("deploymentState")
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return None
 
 
 def upload(bundle, version, publishing_type="USER_MANAGED"):
@@ -224,6 +241,14 @@ def upload(bundle, version, publishing_type="USER_MANAGED"):
 def publish_deployment(deployment):
     validate_deployment_id(deployment)
     token, secrets = portal_credentials()
+    state = deployment_state(deployment, token, secrets)
+    if state == "PUBLISHED":
+        print("Central Portal deployment already published:", deployment, flush=True)
+        return
+    if state == "PUBLISHING":
+        print("Central Portal deployment already publishing:", deployment, flush=True)
+        wait_for_deployment(deployment, token, secrets, stop_at_validated=False, accept_publishing=True)
+        return
     request = urllib.request.Request(PORTAL + "/deployment/" + deployment, data=b"",
                                      headers={"Authorization": "Bearer " + token}, method="POST")
     try:
@@ -235,7 +260,7 @@ def publish_deployment(deployment):
     except (urllib.error.URLError, TimeoutError, OSError):
         raise RuntimeError("Central Portal publish request failed; inspect deployment " + deployment + " before retrying") from None
     print("Central Portal publish requested:", deployment, flush=True)
-    wait_for_deployment(deployment, token, secrets, stop_at_validated=False)
+    wait_for_deployment(deployment, token, secrets, stop_at_validated=False, accept_publishing=True)
 
 
 def main():
