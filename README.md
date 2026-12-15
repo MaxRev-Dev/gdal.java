@@ -8,7 +8,7 @@ from the same release. A separate GDAL installation is unnecessary.
 Use Java 11 or later. Add `io.github.maxrev-dev:gdal` and one
 `io.github.maxrev-dev:gdal-natives` runtime dependency for each platform
 where you run the application, including developer machines. Use the same
-version for all GDAL dependencies. The examples use version `3.13.4.685`.
+version for all GDAL dependencies. The examples use version `3.13.4.700`.
 See [Maven Central](https://central.sonatype.com/artifact/io.github.maxrev-dev/gdal/versions)
 for published versions.
 
@@ -22,9 +22,9 @@ in a multi-architecture Docker image.
 repositories { mavenCentral() }
 
 dependencies {
-    implementation("io.github.maxrev-dev:gdal:3.13.4.685")
-    runtimeOnly("io.github.maxrev-dev:gdal-natives:3.13.4.685:linux-x86_64")
-    // runtimeOnly("io.github.maxrev-dev:gdal-natives:3.13.4.685:linux-aarch64")
+    implementation("io.github.maxrev-dev:gdal:3.13.4.700")
+    runtimeOnly("io.github.maxrev-dev:gdal-natives:3.13.4.700:linux-x86_64")
+    // runtimeOnly("io.github.maxrev-dev:gdal-natives:3.13.4.700:linux-aarch64")
 }
 ```
 
@@ -34,9 +34,9 @@ dependencies {
 repositories { mavenCentral() }
 
 dependencies {
-    implementation 'io.github.maxrev-dev:gdal:3.13.4.685'
-    runtimeOnly 'io.github.maxrev-dev:gdal-natives:3.13.4.685:linux-x86_64'
-    // runtimeOnly 'io.github.maxrev-dev:gdal-natives:3.13.4.685:linux-aarch64'
+    implementation 'io.github.maxrev-dev:gdal:3.13.4.700'
+    runtimeOnly 'io.github.maxrev-dev:gdal-natives:3.13.4.700:linux-x86_64'
+    // runtimeOnly 'io.github.maxrev-dev:gdal-natives:3.13.4.700:linux-aarch64'
 }
 ```
 
@@ -47,12 +47,12 @@ dependencies {
   <dependency>
     <groupId>io.github.maxrev-dev</groupId>
     <artifactId>gdal</artifactId>
-    <version>3.13.4.685</version>
+    <version>3.13.4.700</version>
   </dependency>
   <dependency>
     <groupId>io.github.maxrev-dev</groupId>
     <artifactId>gdal-natives</artifactId>
-    <version>3.13.4.685</version>
+    <version>3.13.4.700</version>
     <classifier>linux-x86_64</classifier>
     <scope>runtime</scope>
   </dependency>
@@ -60,7 +60,7 @@ dependencies {
   <dependency>
     <groupId>io.github.maxrev-dev</groupId>
     <artifactId>gdal-natives</artifactId>
-    <version>3.13.4.685</version>
+    <version>3.13.4.700</version>
     <classifier>linux-aarch64</classifier>
     <scope>runtime</scope>
   </dependency>
@@ -86,19 +86,19 @@ to add.
 
 Linux bundles require glibc. Ubuntu 22.04 and Debian 12 meet the requirement.
 Alpine and other musl-based distributions are unsupported. For both macOS
-classifiers in `3.13.4.685`, the bundled GDAL and PROJ libraries target
+classifiers in `3.13.4.700`, the bundled GDAL and PROJ libraries target
 macOS 11.0, and the Java JNI library requires macOS 15.0 or later.
 
 Driver availability depends on the platform. See the
-[gdal.netcore driver lists for this bundle](https://github.com/MaxRev-Dev/gdal.netcore/blob/native-v3.13.4.685/tests/gdal-formats/supported_drivers.md).
+[gdal.netcore driver lists for this bundle](https://github.com/MaxRev-Dev/gdal.netcore/blob/native-v3.13.4.700/tests/gdal-formats/supported_drivers.md).
 
 ### All platforms
 
 For all five platforms, replace the dependencies above with
-`io.github.maxrev-dev:gdal-all:3.13.4.685`. Its Maven POM pulls in the
+`io.github.maxrev-dev:gdal-all:3.13.4.700`. Its Maven POM pulls in the
 Java bindings and all five native JARs, about 260 MB of downloads.
 
-In either Gradle DSL, use `implementation("io.github.maxrev-dev:gdal-all:3.13.4.685")`.
+In either Gradle DSL, use `implementation("io.github.maxrev-dev:gdal-all:3.13.4.700")`.
 In Maven, use the same `groupId` and `version` as above and set the
 `artifactId` to `gdal-all` in a single dependency.
 
@@ -220,10 +220,10 @@ environment variables unset.
 ## Versioning
 
 The Maven artifact version is `GDAL_VERSION.N`, the version of the
-gdal.netcore native bundle. Version `3.13.4.685` includes GDAL 3.13.4 and
-PROJ 9.9.0, and `685` is the bundle build number. The matching archives are
+gdal.netcore native bundle. Version `3.13.4.700` includes GDAL 3.13.4 and
+PROJ 9.9.0, and `700` is the bundle build number. The matching archives are
 published under the `native-v<version>` tag, for example
-[`native-v3.13.4.685`](https://github.com/MaxRev-Dev/gdal.netcore/releases/tag/native-v3.13.4.685).
+[`native-v3.13.4.700`](https://github.com/MaxRev-Dev/gdal.netcore/releases/tag/native-v3.13.4.700).
 
 ## Troubleshooting
 
