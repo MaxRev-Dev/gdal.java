@@ -24,6 +24,35 @@ class CentralBundleTest(unittest.TestCase):
             central.wait_for_deployment("11111111-1111-1111-1111-111111111111", "test-token", (), True)
         sleep.assert_called_once_with(2)
 
+    def test_slow_publish_is_not_reported_as_failed(self):
+        clock = iter([0, 0, 1801])
+        with patch.object(central.urllib.request, "urlopen", return_value=io.BytesIO(b'{"deploymentState":"PUBLISHING"}')), \
+                patch.object(central.time, "monotonic", side_effect=lambda: next(clock)), \
+                patch.object(central.time, "sleep"):
+            central.wait_for_deployment("11111111-1111-1111-1111-111111111111", "test-token", (), False,
+                                        accept_publishing=True)
+
+    def test_upload_still_times_out_while_publishing(self):
+        clock = iter([0, 0, 1801])
+        with patch.object(central.urllib.request, "urlopen", return_value=io.BytesIO(b'{"deploymentState":"PUBLISHING"}')), \
+                patch.object(central.time, "monotonic", side_effect=lambda: next(clock)), \
+                patch.object(central.time, "sleep"), \
+                self.assertRaises(TimeoutError):
+            central.wait_for_deployment("11111111-1111-1111-1111-111111111111", "test-token", (), False)
+
+    def test_already_published_deployment_is_not_published_again(self):
+        requests = []
+
+        def urlopen(request, timeout):
+            requests.append(request.full_url)
+            return io.BytesIO(b'{"deploymentState":"PUBLISHED"}')
+
+        with patch.object(central.urllib.request, "urlopen", side_effect=urlopen), \
+                patch.dict("os.environ", {"MAVEN_CENTRAL_USERNAME": "u", "MAVEN_CENTRAL_PASSWORD": "p"}):
+            central.publish_deployment("11111111-1111-1111-1111-111111111111")
+        self.assertEqual(1, len(requests))
+        self.assertIn("/status?", requests[0])
+
     def test_release_accepts_only_successful_same_commit_ci_runs(self):
         run = {"repository": {"full_name": "MaxRev-Dev/gdal.java"},
                "head_repository": {"full_name": "MaxRev-Dev/gdal.java"},
@@ -87,7 +116,7 @@ class CentralBundleTest(unittest.TestCase):
                     if self.path.startswith("/upload?"):
                         self.wfile.write(b"11111111-1111-1111-1111-111111111111")
                     elif self.path.startswith("/status?"):
-                        self.wfile.write(json.dumps({"deploymentState": "VALIDATED" if state["status_calls"] == 2 else "PUBLISHED"}).encode())
+                        self.wfile.write(json.dumps({"deploymentState": "VALIDATED" if state["status_calls"] in (2, 3) else "PUBLISHED"}).encode())
 
                 def log_message(self, *args):
                     pass
@@ -105,7 +134,8 @@ class CentralBundleTest(unittest.TestCase):
                     self.assertEqual("Bearer dGVzdF91c2VyOnRlc3Rfc2VjcmV0X3Bhc3M=", requests[0][1])
                     self.assertTrue(requests[0][2].startswith("multipart/form-data;"))
                     central.publish_deployment("11111111-1111-1111-1111-111111111111")
-                    self.assertTrue(requests[3][0].startswith("/deployment/11111111-"))
+                    self.assertTrue(requests[3][0].startswith("/status?"))
+                    self.assertTrue(requests[4][0].startswith("/deployment/11111111-"))
                     with self.assertRaises(ValueError):
                         central.publish_deployment("../bad")
                     state["fail_upload"] = True
