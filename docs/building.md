@@ -2,7 +2,7 @@
 
 This build generates the upstream Java bindings and compiles JNI against a
 prebuilt GDAL and PROJ SDK. See the
-[gdal.netcore native bundle format](https://github.com/MaxRev-Dev/gdal.netcore/blob/native-v3.13.4.685/docs/native-bundles.md).
+[gdal.netcore native bundle format](https://github.com/MaxRev-Dev/gdal.netcore/blob/native-v3.13.4.700/docs/native-bundles.md).
 
 ## Prerequisites
 
